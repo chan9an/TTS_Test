@@ -1,7 +1,7 @@
 # Architecture
 
 This describes what is in the repo today. The scope is `PRD.md` v1 and the rules are in `CLAUDE.md`.
-Dart status: `flutter analyze` is clean and `flutter test` passes (35 tests). **The Kotlin side has never been compiled** (see the checklist at the end).
+Dart status: `flutter analyze` is clean and `flutter test` passes (36 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
 
 ## 1. System overview and data flow
 
@@ -56,7 +56,14 @@ Dart status: `flutter analyze` is clean and `flutter test` passes (35 tests). **
    Composition primitive → createPredefined (API 29) → one-shot; does nothing if system haptics are off
 ```
 
-**Process model.** `TtsApplication` creates one `FlutterEngine`, registers the three channels and caches the engine. `MainActivity` reuses that engine and never destroys it. Dart therefore keeps running with the screen off and after the activity has closed.
+**Process model.** `TtsApplication` creates one `FlutterEngine`, registers the player, encoder and haptics channels and caches the engine. `MainActivity` reuses that engine and never destroys it. It also registers `tts/model_import`, because the folder picker needs an activity. Dart therefore keeps running with the screen off and after the activity has closed.
+
+**Model files.** `KokoroModelFiles.locate()` runs at startup and picks a folder:
+- `<applicationSupport>/kokoro/` (internal, no permission) if it is complete;
+- otherwise the adb fallback `<externalFiles>/kokoro/` if *that* is complete;
+- otherwise the internal folder, which is where an import lands.
+
+The banner's **Import Kokoro folder** button calls `KokoroModelImporter`, which uses the `tts/model_import` channel to reach `ModelImportChannel.kt`. That class lets the user pick a folder with `ACTION_OPEN_DOCUMENT_TREE` and copies the six model entries through `DocumentsContract` into `<dest>.import/`. Only when every copy has finished are the entries renamed into `<dest>/`. `KokoroEngine` checks `missing()` lazily on its first request, so it picks up the imported files without a restart.
 
 **Composition root.** `lib/app_services.dart` builds every long-lived service once and passes it down through constructors.
 
@@ -109,7 +116,7 @@ test/markdown_compiler_test.dart, test/database_test.dart
 **Module 2: Kokoro, the look-ahead cache, playback and the media session**
 ```
 lib/core/audio/kokoro_engine.dart        isolate + sherpa_onnx OfflineTts
-lib/core/audio/kokoro_model_files.dart   <externalFiles>/kokoro/ paths, missing()
+lib/core/audio/kokoro_model_files.dart   internal <support>/kokoro/ with adb fallback, missing()
 lib/core/audio/kokoro_voice_catalog.dart 54 voices, sid order = voices.bin
 lib/core/audio/audio_encoder.dart        tts/encoder channel
 lib/features/player/look_ahead_audio_cache.dart
@@ -133,6 +140,8 @@ lib/core/ui/motion.dart                  spring press scale (0.97)
 lib/core/ui/tabular.dart                 tabular figures for counters
 lib/core/haptics/haptic_service.dart     tts/haptics channel
 android/.../HapticChannel.kt
+lib/core/audio/kokoro_model_importer.dart tts/model_import channel (in-app SAF folder import)
+android/.../ModelImportChannel.kt, MainActivity.kt (registers it, forwards onActivityResult)
 lib/features/library/  library_screen.dart  add_item_screen.dart  model_setup_banner.dart
 lib/features/reader/   reader_screen.dart  synced_reader.dart  heading_sheet.dart
 lib/features/player/   player_controls.dart
@@ -146,9 +155,14 @@ test/ui_test.dart
 - `library` navigates to `reader` and `settings` by importing their screens.
 - `reader` composes `markers` and `player` widgets.
 
-## 4. Native verification checklist (not compiled by Gradle yet)
+## 4. Native verification checklist
 
-The Kotlin code has never been built: this container has no JDK and no Android SDK. Until a Gradle build passes, treat every item below as unverified.
+This container has no JDK and no Android SDK, so native code is built only in CI.
+- CI run 48602743644 built a release APK from commit `1647006`. That build predates `ModelImportChannel.kt`.
+- No one has yet confirmed that the app's Kotlin classes are actually in that APK, or that it runs on a device.
+- `.github/workflows/build-android.yml` is manual-only (`workflow_dispatch`). Build locally, or run it from the Actions tab.
+
+Treat every item below as unverified until it has been checked on a device.
 
 **Build configuration**
 - [ ] `settings.gradle.kts`: AGP `9.3.1` and Kotlin `2.4.20` with `android.builtInKotlin=false` / `android.newDsl=false`. The app module applies no `kotlin-android` plugin id, so check that the `.kt` sources get compiled at all.
@@ -169,14 +183,20 @@ The Kotlin code has never been built: this container has no JDK and no Android S
 - [ ] `HapticChannel.kt`: `VibrationEffect.Composition.PRIMITIVE_{CLICK,THUD,LOW_TICK}`, `areAllPrimitivesSupported`, `VibratorManager` (API 31) and `Settings.System.HAPTIC_FEEDBACK_ENABLED`. Check that the `when` branch on `@Suppress` compiles.
 - [ ] `CallMonitor.kt`: `AudioManager.addOnModeChangedListener` (API 31) and the deprecated `PhoneStateListener` / `LISTEN_CALL_STATE` (no permission declared; fine below API 31)
 - [ ] `M4aEncoder.kt`: `MediaCodec` AAC encoder + `MediaMuxer` MPEG-4. Check that the `.m4a` files play back in ExoPlayer.
+- [ ] `ModelImportChannel.kt`:
+  - `ACTION_OPEN_DOCUMENT_TREE` via `startActivityForResult`
+  - `DocumentsContract.getTreeDocumentId` / `buildChildDocumentsUriUsingTree` / `buildDocumentUriUsingTree`
+  - the staging folder followed by rename
+  - `MainActivity`'s `configureFlutterEngine` / `cleanUpFlutterEngine` overrides with a cached engine
 - [ ] `TtsApplication.kt`: `FlutterEngineCache` plus `MainActivity.getCachedEngineId` / `shouldDestroyEngineWithHost`
 
 **Dart ↔ native contracts that only a device can exercise**
 - [ ] `sherpa_onnx` API in the isolate: `initBindings()`, `OfflineTtsKokoroModelConfig(model, voices, tokens, dataDir, lexicon)`, `generate(text, sid)`, `free()`. Also the Kokoro real-time factor on the target phone with 2 threads.
-- [ ] Channel names and argument keys match on both sides: `tts/player`, `tts/player/events`, `tts/encoder`, `tts/haptics`.
+- [ ] Channel names and argument keys match on both sides: `tts/player`, `tts/player/events`, `tts/encoder`, `tts/haptics`, `tts/model_import`.
 - [ ] On-device PRD checks:
   - Brave keeps playing while the app speaks.
   - During a call playback pauses, and after the call it resumes one sentence back.
   - Notification "Save marker" works.
+  - Importing `Download/kokoro-multi-lang-v1_0` works on Android 11+.
   - Playback continues with the screen off.
   - The cursor survives killing the app.

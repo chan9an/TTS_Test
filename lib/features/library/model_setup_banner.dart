@@ -1,18 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Shown while Kokoro model files are missing. It lists what's missing and
-/// where to put it (see SETUP_MODELS.md).
+/// Shown while Kokoro model files are missing. Lists what's missing and offers
+/// an in-app import from a folder the user picks (see SETUP_MODELS.md).
 class ModelSetupBanner extends StatelessWidget {
   const ModelSetupBanner({
     super.key,
     required this.missing,
-    required this.directory,
+    required this.importing,
+    required this.onImport,
     required this.onRecheck,
     required this.onDismiss,
   });
 
   final List<String> missing;
-  final String directory;
+
+  /// True while files are being copied. Disables the buttons.
+  final bool importing;
+  final VoidCallback onImport;
   final VoidCallback onRecheck;
   final VoidCallback onDismiss;
 
@@ -40,7 +44,7 @@ class ModelSetupBanner extends StatelessWidget {
                   icon: const Icon(Icons.close),
                   color: scheme.onTertiaryContainer,
                   tooltip: 'Dismiss',
-                  onPressed: onDismiss,
+                  onPressed: importing ? null : onDismiss,
                 ),
               ],
             ),
@@ -51,21 +55,37 @@ class ModelSetupBanner extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Copy these from kokoro-multi-lang-v1_0 to the phone:'),
+                    const Text('Copy the kokoro-multi-lang-v1_0 folder into Download on this phone, '
+                        'then import it. Missing:'),
                     const SizedBox(height: 4),
                     for (final file in missing)
                       Text('•  $file', style: const TextStyle(fontFamily: 'monospace')),
-                    const SizedBox(height: 8),
-                    SelectableText(directory, style: const TextStyle(fontFamily: 'monospace')),
-                    const SizedBox(height: 4),
-                    const Text('See SETUP_MODELS.md for the adb commands.'),
+                    if (importing) ...[
+                      const SizedBox(height: 8),
+                      const Text('Copying about 350 MB. This can take a minute.'),
+                    ],
                   ],
                 ),
               ),
             ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(onPressed: onRecheck, child: const Text('Check again')),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TextButton(onPressed: importing ? null : onRecheck, child: const Text('Check again')),
+                  FilledButton.tonalIcon(
+                    onPressed: importing ? null : onImport,
+                    icon: importing
+                        ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.folder_open),
+                    label: const Text('Import Kokoro folder'),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

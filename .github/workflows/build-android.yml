@@ -1,8 +1,7 @@
 name: build-android
 
+# Manual only: run it from the Actions tab (or `gh workflow run build-android`).
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:

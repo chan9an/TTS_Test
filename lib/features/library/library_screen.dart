@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_services.dart';
@@ -23,6 +24,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<ItemSummary>? _items;
   late List<String> _missingModels = widget.services.modelFiles.missing();
   bool _bannerDismissed = false;
+  bool _importingModels = false;
 
   @override
   void initState() {
@@ -33,6 +35,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _reload() async {
     final items = await widget.services.items.list();
     if (mounted) setState(() => _items = items);
+  }
+
+  void _recheckModels() => setState(() => _missingModels = widget.services.modelFiles.missing());
+
+  /// Lets the user pick the Kokoro folder and copies it into app storage.
+  Future<void> _importModels() async {
+    final services = widget.services;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _importingModels = true);
+    String? problem;
+    try {
+      final copied = await services.modelImporter.importFolder(services.modelFiles);
+      if (copied == null) return; // Picker cancelled.
+      if (copied.isEmpty) problem = 'No Kokoro files in that folder. Pick kokoro-multi-lang-v1_0 itself.';
+    } on PlatformException catch (e) {
+      problem = 'Import failed: ${e.message ?? e.code}';
+    } finally {
+      if (mounted) {
+        setState(() => _importingModels = false);
+        _recheckModels();
+      }
+    }
+    if (!mounted) return;
+    if (problem == null && _missingModels.isNotEmpty) {
+      problem = 'Still missing: ${_missingModels.join(', ')}';
+    }
+    if (problem == null) {
+      await services.haptics.click();
+      messenger.showSnackBar(const SnackBar(content: Text('Voice model installed')));
+    } else {
+      await services.haptics.doublePulse();
+      messenger.showSnackBar(SnackBar(content: Text(problem)));
+    }
   }
 
   Future<void> _open(int itemId) async {
@@ -113,8 +148,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   SliverToBoxAdapter(
                     child: ModelSetupBanner(
                       missing: _missingModels,
-                      directory: widget.services.modelFiles.directory,
-                      onRecheck: () => setState(() => _missingModels = widget.services.modelFiles.missing()),
+                      importing: _importingModels,
+                      onImport: _importModels,
+                      onRecheck: _recheckModels,
                       onDismiss: () => setState(() => _bannerDismissed = true),
                     ),
                   ),

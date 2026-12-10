@@ -14,7 +14,7 @@ lib/
     config/          AppConfig (branding)
     markdown/        deterministic Markdown → blocks + sentence segments
     database/        SQLite schema + repositories
-    audio/           KokoroEngine isolate, model files, voice catalog, m4a encoder channel
+    audio/           KokoroEngine isolate, model files + in-app import, voice catalog, m4a encoder channel
     haptics/         HapticService (tts/haptics channel)
     ui/              theme, motion, tabular figures
   features/

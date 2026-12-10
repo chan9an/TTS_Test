@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'core/audio/kokoro_engine.dart';
 import 'core/audio/kokoro_model_files.dart';
+import 'core/audio/kokoro_model_importer.dart';
 import 'core/database/database.dart';
 import 'core/haptics/haptic_service.dart';
 import 'features/player/look_ahead_audio_cache.dart';
@@ -21,6 +22,7 @@ class AppServices {
     required this.controller,
     required this.haptics,
     required this.modelFiles,
+    required this.modelImporter,
   });
 
   final ItemRepository items;
@@ -29,6 +31,7 @@ class AppServices {
   final PlaybackController controller;
   final HapticService haptics;
   final KokoroModelFiles modelFiles;
+  final KokoroModelImporter modelImporter;
 
   static Future<AppServices> create() async {
     final database = await AppDatabase.open();
@@ -56,6 +59,7 @@ class AppServices {
       controller: controller,
       haptics: const HapticService(),
       modelFiles: modelFiles,
+      modelImporter: const KokoroModelImporter(),
     );
   }
 }

@@ -1,8 +1,12 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tts/app_services.dart';
 import 'package:tts/core/audio/kokoro_model_files.dart';
+import 'package:tts/core/audio/kokoro_model_importer.dart';
 import 'package:tts/core/database/database.dart';
 import 'package:tts/features/library/library_screen.dart';
 import 'package:tts/features/player/playback_controller.dart';
@@ -23,7 +27,7 @@ void main() {
   /// Builds the services inside the test's fake-async zone. Futures and
   /// streams created in the real zone would schedule work that fake time
   /// never runs.
-  void buildServices(AppDatabase database) {
+  void buildServices(AppDatabase database, String modelDirectory) {
     db = database;
     final items = ItemRepository(db, deleteAudioFiles: (_) async {});
     cache = FakeCache();
@@ -38,7 +42,8 @@ void main() {
       markers: markers,
       settings: settings,
       haptics: haptics,
-      modelFiles: const KokoroModelFiles('/nonexistent/kokoro'),
+      modelFiles: KokoroModelFiles(modelDirectory),
+      modelImporter: const KokoroModelImporter(),
       controller: PlaybackController(
         items: items,
         playbackStates: PlaybackStateRepository(db),
@@ -64,10 +69,13 @@ void main() {
   /// Runs [body], then closes the controller inside the test's fake-async
   /// zone. A real-zone tearDown can't finish the controller's pending cursor
   /// saves, which belong to that zone.
-  void appTest(String description, Future<void> Function(WidgetTester tester) body) {
+  void appTest(String description, Future<void> Function(WidgetTester tester) body,
+      {String modelDirectory = '/nonexistent/kokoro'}) {
     testWidgets(description, (tester) async {
-      buildServices((await tester.runAsync(
-          () => AppDatabase.open(factory: databaseFactoryFfiNoIsolate, path: inMemoryDatabasePath)))!);
+      buildServices(
+          (await tester.runAsync(
+              () => AppDatabase.open(factory: databaseFactoryFfiNoIsolate, path: inMemoryDatabasePath)))!,
+          modelDirectory);
       try {
         await body(tester);
       } finally {
@@ -116,6 +124,50 @@ void main() {
     expect(await services.items.list(), isEmpty);
     expect(services.controller.state.value.itemId, isNull, reason: 'open item closed before delete');
   });
+
+  final importTarget = '${Directory.systemTemp.path}/tts_ui_test_kokoro_$pid';
+  appTest('library: import Kokoro folder from the banner', (tester) async {
+    var pickedFolderHasModel = false;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('tts/model_import'),
+        (call) async {
+      if (!pickedFolderHasModel) return <String>[];
+      final args = call.arguments as Map<Object?, Object?>;
+      final dest = args['dest']! as String;
+      final entries = (args['entries']! as List<Object?>).cast<String>();
+      for (final entry in entries) {
+        entry == 'espeak-ng-data'
+            ? Directory('$dest/$entry').createSync(recursive: true)
+            : File('$dest/$entry').createSync(recursive: true);
+      }
+      return entries;
+    });
+    try {
+      await tester.pumpWidget(app(LibraryScreen(services: services)));
+      await settle(tester);
+      expect(find.text('Voice model not installed'), findsOneWidget);
+
+      // The wrong folder: nothing copied, the banner stays.
+      await tester.tap(find.text('Import Kokoro folder'));
+      await settle(tester);
+      expect(find.textContaining('No Kokoro files in that folder'), findsOneWidget);
+      expect(find.text('Voice model not installed'), findsOneWidget);
+      expect(haptics.played, ['doublePulse']);
+      ScaffoldMessenger.of(tester.element(find.byType(LibraryScreen))).removeCurrentSnackBar();
+      await settle(tester);
+
+      pickedFolderHasModel = true;
+      await tester.tap(find.text('Import Kokoro folder'));
+      await settle(tester);
+      expect(find.text('Voice model installed'), findsOneWidget);
+      expect(find.text('Voice model not installed'), findsNothing);
+      expect(haptics.played, ['doublePulse', 'click']);
+    } finally {
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('tts/model_import'), null);
+      final dir = Directory(importTarget);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    }
+  }, modelDirectory: importTarget);
 
   appTest('add item rejects text with nothing to read', (tester) async {
     await tester.pumpWidget(app(LibraryScreen(services: services)));

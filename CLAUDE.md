@@ -8,15 +8,26 @@
 ## Architecture: vertical feature slices
 ```
 lib/
-  core/              shared infrastructure (config, markdown compiler, database, haptics)
+  main.dart          entry point, dynamic-color MaterialApp
+  app_services.dart  composition root (builds every long-lived service once)
+  core/              shared infrastructure
+    config/          AppConfig (branding)
+    markdown/        deterministic Markdown → blocks + sentence segments
+    database/        SQLite schema + repositories
+    audio/           KokoroEngine isolate, model files, voice catalog, m4a encoder channel
+    haptics/         HapticService (tts/haptics channel)
+    ui/              theme, motion, tabular figures
   features/
     library/         list of items, paste a new item, delete an item
     reader/          rendered blocks, sentence highlight, auto-scroll, tap to jump
-    player/          Kokoro playback, look-ahead cache, media session, interruptions
-    markers/         notification marker, notes list, one-line notes
+    player/          playback controller, look-ahead cache, media session bridge, controls
+    markers/         notes list, one-line notes, in-app save button
     settings/        voice selection
+android/app/src/main/kotlin/dev/local/tts/   Media3 service, channels, encoder, haptics, call monitor
+test/                compiler, database, controller and widget tests
 ```
-- A feature depends on `core/`. It never imports another feature's internals.
+- A feature depends on `core/`. It never imports another feature's internals; it may use another feature's public entry point (`PlaybackController`, a screen, a top-level widget).
+- See `ARCHITECTURE.md` for data flow, schema and the native verification checklist; `BACKLOG.md` for out-of-scope items.
 - One shared cursor: `playback_state.sentence_index`, persisted on every change.
 
 ## Branding (keep it loosely coupled)

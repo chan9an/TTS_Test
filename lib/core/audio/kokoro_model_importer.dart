@@ -21,4 +21,7 @@ class KokoroModelImporter {
         'folders': [KokoroModelFiles.espeakFolder],
         'startPath': startPath,
       });
+
+  /// The newest sherpa-onnx and crash lines from this app's own logcat.
+  Future<String> nativeLog() async => await _channel.invokeMethod<String>('nativeLog') ?? '';
 }

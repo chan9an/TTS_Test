@@ -60,16 +60,19 @@ files in shared storage only through the system picker, unless you grant it
 |---|---|---|
 | `model.onnx` | ≥ 325,560,556 bytes | Kokoro-82M acoustic model |
 | `voices.bin` | exactly 28,200,960 bytes (54 voices) | Voice style vectors, in speaker-id order (see `KokoroVoiceCatalog`) |
-| `tokens.txt` | ≥ 500 bytes | Phoneme token table |
+| `tokens.txt` | exactly 687 bytes, SHA-256 | Phoneme token table |
 | `lexicon-us-en.txt` | ≥ 1 MB | Pronunciations for every voice except British |
 | `lexicon-gb-en.txt` | ≥ 1 MB | Pronunciations for British (`bf_*`, `bm_*`) voices |
-| `espeak-ng-data/` | ≥ 355 files; `phontab`, `phonindex`, `phondata`, `intonations`, `en_dict` at exact sizes | Pronunciation of words not in the lexicon, including numbers |
+| `espeak-ng-data/` | ≥ 355 files; `phontab`, `phonindex`, `phondata`, `intonations`, `en_dict`, `lang/gmw/en`, `lang/gmw/en-US` by exact size and SHA-256 | Pronunciation of words not in the lexicon, including numbers |
 
 `KokoroModelFiles.problems()` runs these checks before sherpa-onnx loads anything.
 - A truncated `model.onnx` would otherwise fail with only *"Failed to create
   offline tts. Please check your config"*.
 - A wrong-size `voices.bin` would otherwise crash the app natively.
 - A missing `espeak-ng-data/` would otherwise fail with the same message.
+- A damaged `tokens.txt` or espeak phoneme file would otherwise close the app
+  with no message at all. A file with the right size but wrong contents shows
+  as *"right size but damaged contents"*: extract the archive again.
 
 The app doesn't need the rest of the archive (`lexicon-zh.txt`, `*.fst`,
 `dict/`: Chinese text processing).
@@ -78,8 +81,12 @@ The app stays on sherpa-onnx 1.13.8 on purpose: 2.x dropped espeak-ng and
 silently skips every word that isn't in the lexicon, including numbers.
 
 If every check passes and loading still fails, the player names the folder.
-The native reason is logged: run `adb logcat -s sherpa-onnx` when you're next
-at a computer.
+
+If the voice engine closes the app anyway, reopen it. The Library then shows
+**The voice engine closed the app**, with what the engine was doing (loading
+the model, or which sentence it was speaking) and the app's recent engine log
+lines. Tap **Copy report** and paste it wherever you're reporting the
+problem. No adb is needed.
 
 ## Alternative: adb
 

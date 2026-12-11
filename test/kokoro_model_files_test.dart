@@ -11,7 +11,7 @@ void main() {
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('kokoro_files_test');
-    files = KokoroModelFiles(dir.path);
+    files = KokoroModelFiles(dir.path, checksums: fixtureChecksums);
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
@@ -65,5 +65,26 @@ void main() {
     writeAllValid();
     write('espeak-ng-data/phontab', 100);
     expect(files.problems().single, startsWith('espeak-ng-data/phontab: 100 bytes, expected exactly 55,796'));
+  });
+
+  test('an engine step left behind is reported as a crash until cleared', () {
+    expect(files.lastEngineCrash(), isNull);
+    files.engineStepFile.writeAsStringSync('loading the voice model');
+    expect(files.lastEngineCrash(), 'loading the voice model');
+    files.clearEngineCrash();
+    expect(files.lastEngineCrash(), isNull);
+  });
+
+  test('a file of the right size with damaged contents is named', () {
+    writeAllValid();
+    File('${dir.path}/espeak-ng-data/phontab').writeAsBytesSync(List.filled(55796, 7));
+    expect(files.problems(), ['espeak-ng-data/phontab: right size but damaged contents. Extract the archive again.']);
+  });
+
+  test('release checksums cover tokens.txt and every espeak file checked by size', () {
+    expect(KokoroModelFiles.releaseChecksums.keys, [
+      'tokens.txt',
+      for (final f in KokoroModelFiles.espeakRequired) 'espeak-ng-data/${f.name}',
+    ]);
   });
 }

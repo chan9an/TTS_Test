@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import 'kokoro_model_files.dart';
@@ -114,20 +115,26 @@ void _worker((SendPort, String) args) {
       requests.close();
       return;
     }
+    final step = files.engineStepFile;
     try {
       if (tts == null || loadedLexicon != message.lexicon) {
         tts?.free();
         tts = null;
+        step.writeAsStringSync('loading the voice model with ${p.basename(message.lexicon)} '
+            '(sherpa-onnx ${sherpa.getVersion()})', flush: true);
         tts = _create(files, message.lexicon);
         loadedLexicon = message.lexicon;
       }
+      step.writeAsStringSync('speaking "${message.text}" with speaker ${message.sid}', flush: true);
       final audio = tts!.generate(text: message.text, sid: message.sid);
+      step.deleteSync();
       if (audio.samples.isEmpty) {
         throw StateError('Kokoro produced no audio for "${message.text}"');
       }
       File(message.pcmPath).writeAsBytesSync(_toPcm16(audio.samples), flush: true);
       replies.send((message.id, audio.sampleRate));
     } catch (e) {
+      if (step.existsSync()) step.deleteSync(); // A Dart error, not a crash.
       replies.send((message.id, e is KokoroModelException ? e.message : '$e'));
     }
   });

@@ -1,7 +1,7 @@
 # Architecture
 
 This describes what is in the repo today. The scope is `PRD.md` v1 and the rules are in `CLAUDE.md`.
-Dart status: `flutter analyze` is clean and `flutter test` passes (46 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
+Dart status: `flutter analyze` is clean and `flutter test` passes (50 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
 
 ## 1. System overview and data flow
 
@@ -66,10 +66,11 @@ Dart status: `flutter analyze` is clean and `flutter test` passes (46 tests). Th
 "Usable" means `KokoroModelFiles.problems()` is empty. That method checks:
 - `model.onnx` must be at least 325,560,556 bytes;
 - `voices.bin` must be exactly 54 × 522,240 bytes;
-- `tokens.txt` and the two lexicons must not be truncated;
-- `espeak-ng-data/` must exist and hold at least 355 files (counted recursively), with `phontab`, `phonindex`, `phondata`, `intonations` and `en_dict` at their exact sizes.
+- the two lexicons must not be truncated;
+- `tokens.txt` must match its exact size and SHA-256;
+- `espeak-ng-data/` must exist and hold at least 355 files (counted recursively). `phontab`, `phonindex`, `phondata`, `intonations`, `en_dict`, `lang/gmw/en` and `lang/gmw/en-US` must match their exact sizes and SHA-256 (`releaseChecksums`).
 
-These checks exist because sherpa-onnx reports a damaged `model.onnx` only as *"Failed to create offline tts"*, and a wrong-size `voices.bin` aborts the process natively. Both were reproduced against sherpa-onnx 2.0.4.
+These checks exist because sherpa-onnx reports a damaged `model.onnx` only as *"Failed to create offline tts"*, and a wrong-size `voices.bin` aborts the process natively (both reproduced against 2.0.4). Damaged small files are worse: sherpa-onnx calls `exit()` on a malformed `tokens.txt`, and with 1.13.8 a zeroed `phontab` of the right size killed the process on the first sentence (`Unknown phoneme table: 'en-us'`). A size check alone can't catch that, hence the checksums. Hashing costs about 80 ms per check.
 
 sherpa_onnx is pinned to **1.13.8**, the last release with espeak-ng. Known words come from the lexicon passed to the engine. Every other word, including numbers, goes to espeak-ng through `dataDir = espeak-ng-data/`. 2.x removed espeak-ng and silently skips such words, which breaks "text is never skipped". 1.13.8 refuses to start without `dataDir` ("Please provide --kokoro-data-dir").
 
@@ -78,6 +79,8 @@ The banner has two import buttons, **Import Kokoro folder** and **Enter folder p
 - It copies the five files and the whole `espeak-ng-data/` tree (recursively) through `DocumentsContract` into `<dest>.import/`. Only when every copy has finished are they moved into `<dest>/`.
 
 `KokoroEngine` checks `problems()` lazily on its first request, so it picks up imported files without a restart. Its isolate holds **one** `OfflineTts` at a time: each instance loads the full 325 MB model, so switching between the US and GB lexicons frees the old instance first. If creation still fails, the error names the folder and points to `adb logcat -s sherpa-onnx`.
+
+**Engine crash report.** A native `exit()` or abort skips every Dart handler, so the worker writes `<model folder>/.engine-step` before each sherpa-onnx call (loading the model, or speaking a given sentence) and deletes it once the call returns. If the file is still there at the next start, the Library shows `EngineCrashCard` with that step. It also shows the app's own recent `sherpa-onnx`, `libc`, `DEBUG`, `AndroidRuntime` and `lowmemorykiller` logcat lines, which it reads through `nativeLog` on `tts/model_import` (an app may read its own UID's log with no permission). **Copy report** puts both on the clipboard; **Dismiss** deletes the file. espeak-ng writes its own messages to stderr, not logcat, so for an espeak failure the step is the main evidence.
 
 **Composition root.** `lib/app_services.dart` builds every long-lived service once and passes it down through constructors.
 

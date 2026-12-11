@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:tts/core/audio/kokoro_model_files.dart';
 
@@ -23,3 +25,15 @@ void writeKokoroSet(String dir) {
     writeSparse(p.join(espeak, 'lang', 'family${i % 7}', 'voice$i'), 10);
   }
 }
+
+/// The checksums of the zero-filled files [writeKokoroSet] writes, by the
+/// same relative paths as [KokoroModelFiles.releaseChecksums].
+final Map<String, String> fixtureChecksums = {
+  for (final f in [
+    ...KokoroModelFiles.required,
+    for (final e in KokoroModelFiles.espeakRequired)
+      KokoroModelFile('${KokoroModelFiles.espeakFolder}/${e.name}', minBytes: e.minBytes),
+  ])
+    if (KokoroModelFiles.releaseChecksums.containsKey(f.name))
+      f.name: sha256.convert(Uint8List(f.minBytes)).toString(),
+};

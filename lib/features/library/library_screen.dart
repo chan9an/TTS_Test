@@ -8,6 +8,7 @@ import '../../core/ui/tabular.dart';
 import '../reader/reader_screen.dart';
 import '../settings/settings_screen.dart';
 import 'add_item_screen.dart';
+import 'engine_crash_card.dart';
 import 'model_setup_banner.dart';
 
 /// Saved items, newest first, with reading progress.
@@ -25,11 +26,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
   late List<String> _modelProblems = widget.services.modelFiles.problems();
   bool _bannerDismissed = false;
   bool _importingModels = false;
+  late String? _engineCrash = widget.services.modelFiles.lastEngineCrash();
+  String? _engineLog;
 
   @override
   void initState() {
     super.initState();
     _reload();
+    if (_engineCrash != null) _readEngineLog();
+  }
+
+  Future<void> _readEngineLog() async {
+    String log;
+    try {
+      log = await widget.services.modelImporter.nativeLog();
+    } on PlatformException catch (e) {
+      log = 'Could not read the log: ${e.message ?? e.code}';
+    }
+    if (mounted) setState(() => _engineLog = log);
+  }
+
+  Future<void> _copyEngineReport() async {
+    await Clipboard.setData(ClipboardData(text: 'It was $_engineCrash.\n\n$_engineLog'));
+    await widget.services.haptics.click();
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Report copied')));
+  }
+
+  void _dismissEngineCrash() {
+    widget.services.modelFiles.clearEngineCrash();
+    setState(() => _engineCrash = null);
   }
 
   Future<void> _reload() async {
@@ -150,6 +175,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ? const Center(child: CircularProgressIndicator())
           : CustomScrollView(
               slivers: [
+                if (_engineCrash case final step?)
+                  SliverToBoxAdapter(
+                    child: EngineCrashCard(
+                      step: step,
+                      log: _engineLog,
+                      onCopy: _copyEngineReport,
+                      onDismiss: _dismissEngineCrash,
+                    ),
+                  ),
                 if (showBanner)
                   SliverToBoxAdapter(
                     child: ModelSetupBanner(

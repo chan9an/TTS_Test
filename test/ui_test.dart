@@ -43,7 +43,7 @@ void main() {
       markers: markers,
       settings: settings,
       haptics: haptics,
-      modelFiles: KokoroModelFiles(modelDirectory),
+      modelFiles: KokoroModelFiles(modelDirectory, checksums: fixtureChecksums),
       modelImporter: const KokoroModelImporter(),
       controller: PlaybackController(
         items: items,
@@ -173,6 +173,41 @@ void main() {
     expect(find.text('Voice model installed'), findsOneWidget);
     expect(find.text('Voice model not installed'), findsNothing);
     expect(haptics.played, ['doublePulse', 'click']);
+  }, modelDirectory: importTarget);
+
+  appTest('library: after an engine crash, show the step and log, copy, then dismiss', (tester) async {
+    writeKokoroSet(importTarget);
+    File('$importTarget/.engine-step').writeAsStringSync('speaking "Hello." with speaker 3');
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('tts/model_import'),
+        (call) async => call.method == 'nativeLog' ? 'E/sherpa-onnx: Failed to initialize espeak-ng' : null);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('tts/model_import'), null);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      Directory(importTarget).deleteSync(recursive: true);
+    });
+
+    await tester.pumpWidget(app(LibraryScreen(services: services)));
+    await settle(tester);
+    expect(find.text('The voice engine closed the app'), findsOneWidget);
+    expect(find.text('It was speaking "Hello." with speaker 3.'), findsOneWidget);
+    expect(find.text('E/sherpa-onnx: Failed to initialize espeak-ng'), findsOneWidget);
+    expect(find.text('Voice model not installed'), findsNothing);
+
+    await tester.tap(find.text('Copy report'));
+    await settle(tester);
+    expect(copied.single, contains('Failed to initialize espeak-ng'));
+    expect(copied.single, startsWith('It was speaking "Hello."'));
+    expect(find.text('Report copied'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Dismiss'));
+    await settle(tester);
+    expect(find.text('The voice engine closed the app'), findsNothing);
+    expect(File('$importTarget/.engine-step').existsSync(), isFalse);
   }, modelDirectory: importTarget);
 
   appTest('library: a typed folder path opens the picker there', (tester) async {

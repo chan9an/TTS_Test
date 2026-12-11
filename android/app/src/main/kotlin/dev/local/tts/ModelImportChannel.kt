@@ -23,6 +23,9 @@ import java.util.concurrent.Executors
  * opens the picker already inside that folder, so one tap confirms it.
  * Reading the path directly would need the "All files access" permission.
  *
+ * `nativeLog` returns the app's own recent sherpa-onnx and crash log lines,
+ * so a crash in the voice engine can be diagnosed on the phone.
+ *
  * Everything is copied into a staging folder first and moved into place only
  * when every copy has finished, so a cancelled or failed import never leaves
  * a truncated model file or a half-copied folder behind.
@@ -52,7 +55,17 @@ class ModelImportChannel(private val activity: Activity) : MethodChannel.MethodC
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method != "importFolder") return result.notImplemented()
+        when (call.method) {
+            "importFolder" -> importFolder(call, result)
+            "nativeLog" -> worker.execute {
+                val log = runCatching { nativeLog() }.getOrElse { "Could not read the log: ${it.message}" }
+                main.post { result.success(log) }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun importFolder(call: MethodCall, result: MethodChannel.Result) {
         if (pending != null) return result.error("BUSY", "An import is already running", null)
         pending = Pending(
             dest = File(call.argument<String>("dest")!!),
@@ -167,7 +180,24 @@ class ModelImportChannel(private val activity: Activity) : MethodChannel.MethodC
         return out
     }
 
+    /**
+     * The newest sherpa-onnx, native-crash and Java-crash lines from logcat.
+     * An app may read its own UID's log without any permission, and logd
+     * keeps lines from the process that just died, so this shows why the
+     * engine killed the app without needing adb.
+     */
+    private fun nativeLog(): String {
+        val process = ProcessBuilder(
+            "logcat", "-d", "-v", "time", "-t", "4000",
+            "sherpa-onnx:V", "libc:V", "DEBUG:V", "AndroidRuntime:V", "lowmemorykiller:V", "*:S",
+        ).redirectErrorStream(true).start()
+        val lines = process.inputStream.bufferedReader().use { it.readLines() }
+        process.waitFor()
+        return lines.filterNot { it.startsWith("---------") }.takeLast(LOG_LINES).joinToString("\n")
+    }
+
     private companion object {
+        const val LOG_LINES = 60
         const val REQUEST_CODE = 0x6b6f
         const val BUFFER_BYTES = 1 shl 20
         const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"

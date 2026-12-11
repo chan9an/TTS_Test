@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tts/core/audio/kokoro_model_files.dart';
 
+import 'kokoro_fixture.dart';
+
 void main() {
   late Directory dir;
   late KokoroModelFiles files;
@@ -13,23 +15,17 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  /// Sparse files, so the 325 MB model costs no disk space.
-  void write(String name, int bytes) => (File('${dir.path}/$name')..createSync())
-      .openSync(mode: FileMode.write)
-    ..truncateSync(bytes)
-    ..closeSync();
-
-  void writeAllValid() {
-    for (final f in KokoroModelFiles.required) {
-      write(f.name, f.minBytes);
-    }
-  }
+  void write(String name, int bytes) => writeSparse('${dir.path}/$name', bytes);
+  void writeAllValid() => writeKokoroSet(dir.path);
 
   test('an empty folder reports every file missing', () {
-    expect(files.problems(), [for (final f in KokoroModelFiles.required) '${f.name}: missing']);
+    expect(files.problems(), [
+      for (final f in KokoroModelFiles.required) '${f.name}: missing',
+      'espeak-ng-data/: missing',
+    ]);
   });
 
-  test('a complete set from kokoro-multi-lang-v1_0 has no problems; espeak-ng-data is not needed', () {
+  test('a complete set from kokoro-multi-lang-v1_0 has no problems', () {
     writeAllValid();
     expect(files.problems(), isEmpty);
   });
@@ -51,5 +47,23 @@ void main() {
     writeAllValid();
     write('lexicon-gb-en.txt', 0);
     expect(files.problems().single, startsWith('lexicon-gb-en.txt: 0 bytes'));
+  });
+
+  test('a missing espeak-ng-data folder is one line', () {
+    writeAllValid();
+    Directory('${dir.path}/espeak-ng-data').deleteSync(recursive: true);
+    expect(files.problems(), ['espeak-ng-data/: missing']);
+  });
+
+  test('a partly copied espeak-ng-data folder is reported', () {
+    writeAllValid();
+    Directory('${dir.path}/espeak-ng-data/lang/family3').deleteSync(recursive: true);
+    expect(files.problems().single, matches(RegExp(r'^espeak-ng-data/: \d+ of 355 files\. Incomplete copy\.$')));
+  });
+
+  test('a damaged espeak phoneme table is named', () {
+    writeAllValid();
+    write('espeak-ng-data/phontab', 100);
+    expect(files.problems().single, startsWith('espeak-ng-data/phontab: 100 bytes, expected exactly 55,796'));
   });
 }

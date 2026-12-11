@@ -1,6 +1,6 @@
 # Kokoro-82M model setup
 
-The app runs Kokoro-82M on the phone through **sherpa-onnx 2.x**, using the
+The app runs Kokoro-82M on the phone through **sherpa-onnx 1.13.8**, using the
 `kokoro-multi-lang-v1_0` export: 54 speakers, 24 kHz. The model is not
 bundled in the APK. You put the extracted folder anywhere in the phone's
 shared storage, and the app imports it into its own private storage. This
@@ -41,7 +41,7 @@ Any folder in shared storage works, for example
 3. Tap **Use this folder**, then **Allow**.
    - Android doesn't allow choosing the root of `Download` or anything under
      `Android/`. Choose the `kokoro-multi-lang-v1_0` folder itself.
-4. Wait while about 365 MB is copied. When "Voice model installed" appears, the
+4. Wait while about 385 MB is copied. When "Voice model installed" appears, the
    banner goes away.
 
 Afterwards you can delete the shared copy. The app keeps its own copy in
@@ -63,15 +63,19 @@ files in shared storage only through the system picker, unless you grant it
 | `tokens.txt` | ≥ 500 bytes | Phoneme token table |
 | `lexicon-us-en.txt` | ≥ 1 MB | Pronunciations for every voice except British |
 | `lexicon-gb-en.txt` | ≥ 1 MB | Pronunciations for British (`bf_*`, `bm_*`) voices |
+| `espeak-ng-data/` | ≥ 355 files; `phontab`, `phonindex`, `phondata`, `intonations`, `en_dict` at exact sizes | Pronunciation of words not in the lexicon, including numbers |
 
 `KokoroModelFiles.problems()` runs these checks before sherpa-onnx loads anything.
 - A truncated `model.onnx` would otherwise fail with only *"Failed to create
   offline tts. Please check your config"*.
 - A wrong-size `voices.bin` would otherwise crash the app natively.
+- A missing `espeak-ng-data/` would otherwise fail with the same message.
 
-The app doesn't need the rest of the archive:
-- **`espeak-ng-data/`:** sherpa-onnx removed espeak-ng in v2.0.0 and ignores it.
-- **`lexicon-zh.txt`, `*.fst`, `dict/`:** Chinese text processing.
+The app doesn't need the rest of the archive (`lexicon-zh.txt`, `*.fst`,
+`dict/`: Chinese text processing).
+
+The app stays on sherpa-onnx 1.13.8 on purpose: 2.x dropped espeak-ng and
+silently skips every word that isn't in the lexicon, including numbers.
 
 If every check passes and loading still fails, the player names the folder.
 The native reason is logged: run `adb logcat -s sherpa-onnx` when you're next
@@ -85,7 +89,7 @@ external storage, the app uses that set instead:
 ```bash
 adb shell mkdir -p /sdcard/Android/data/dev.local.tts/files/kokoro
 cd kokoro-multi-lang-v1_0
-adb push model.onnx voices.bin tokens.txt lexicon-us-en.txt lexicon-gb-en.txt \
+adb push model.onnx voices.bin tokens.txt lexicon-us-en.txt lexicon-gb-en.txt espeak-ng-data \
   /sdcard/Android/data/dev.local.tts/files/kokoro/
 ```
 

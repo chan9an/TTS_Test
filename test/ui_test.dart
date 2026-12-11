@@ -13,6 +13,7 @@ import 'package:tts/features/player/playback_controller.dart';
 import 'package:tts/features/reader/reader_screen.dart';
 
 import 'fakes.dart';
+import 'kokoro_fixture.dart';
 
 /// Widget tests run on in-memory SQLite with no isolate, so database work
 /// completes inside the test's fake-async zone.
@@ -138,13 +139,9 @@ void main() {
       startPaths.add(args['startPath'] as String?);
       final dest = args['dest']! as String;
       final names = (args['names']! as List<Object?>).cast<String>();
-      for (final f in KokoroModelFiles.required) {
-        final size = f.name == 'model.onnx' && !complete() ? 1000 : f.minBytes;
-        (File('$dest/${f.name}')..createSync(recursive: true)).openSync(mode: FileMode.write)
-          ..truncateSync(size)
-          ..closeSync();
-      }
-      return names;
+      writeKokoroSet(dest);
+      if (!complete()) writeSparse('$dest/model.onnx', 1000);
+      return [...names, ...(args['folders']! as List<Object?>).cast<String>()];
     });
     addTearDown(() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('tts/model_import'), null);

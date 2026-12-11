@@ -144,8 +144,10 @@ sherpa.OfflineTts _create(KokoroModelFiles files, String lexicon) {
         voices: files.voices,
         tokens: files.tokens,
         lexicon: lexicon,
+        dataDir: files.espeakData,
       ),
       numThreads: KokoroEngine.numThreads,
+      debug: false,
     ),
   );
   try {

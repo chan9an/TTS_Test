@@ -1,7 +1,7 @@
 # Architecture
 
 This describes what is in the repo today. The scope is `PRD.md` v1 and the rules are in `CLAUDE.md`.
-Dart status: `flutter analyze` is clean and `flutter test` passes (43 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
+Dart status: `flutter analyze` is clean and `flutter test` passes (46 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
 
 ## 1. System overview and data flow
 
@@ -63,18 +63,19 @@ Dart status: `flutter analyze` is clean and `flutter test` passes (43 tests). Th
 - otherwise the adb fallback `<externalFiles>/kokoro/` if *that* is usable;
 - otherwise the internal folder, which is where an import lands.
 
-"Usable" means `KokoroModelFiles.problems()` is empty. That method checks the size of five files:
+"Usable" means `KokoroModelFiles.problems()` is empty. That method checks:
 - `model.onnx` must be at least 325,560,556 bytes;
 - `voices.bin` must be exactly 54 × 522,240 bytes;
-- `tokens.txt` and the two lexicons must not be truncated.
+- `tokens.txt` and the two lexicons must not be truncated;
+- `espeak-ng-data/` must exist and hold at least 355 files (counted recursively), with `phontab`, `phonindex`, `phondata`, `intonations` and `en_dict` at their exact sizes.
 
 These checks exist because sherpa-onnx reports a damaged `model.onnx` only as *"Failed to create offline tts"*, and a wrong-size `voices.bin` aborts the process natively. Both were reproduced against sherpa-onnx 2.0.4.
 
-sherpa-onnx 2.x removed espeak-ng, so `espeak-ng-data/` is neither copied nor configured. Pronunciation comes only from the lexicon passed to the engine.
+sherpa_onnx is pinned to **1.13.8**, the last release with espeak-ng. Known words come from the lexicon passed to the engine. Every other word, including numbers, goes to espeak-ng through `dataDir = espeak-ng-data/`. 2.x removed espeak-ng and silently skips such words, which breaks "text is never skipped". 1.13.8 refuses to start without `dataDir` ("Please provide --kokoro-data-dir").
 
 The banner has two import buttons, **Import Kokoro folder** and **Enter folder path**. Both call `KokoroModelImporter`, which uses the `tts/model_import` channel to reach `ModelImportChannel.kt`.
 - The class opens `ACTION_OPEN_DOCUMENT_TREE`. A typed path is mapped to `EXTRA_INITIAL_URI` (`primary:<rel>` or `<VOLUME-ID>:<rel>`), so the picker opens inside that folder. Reading the path directly would need All-files access.
-- It copies the five files through `DocumentsContract` into `<dest>.import/`. Only when every copy has finished are they renamed into `<dest>/`.
+- It copies the five files and the whole `espeak-ng-data/` tree (recursively) through `DocumentsContract` into `<dest>.import/`. Only when every copy has finished are they moved into `<dest>/`.
 
 `KokoroEngine` checks `problems()` lazily on its first request, so it picks up imported files without a restart. Its isolate holds **one** `OfflineTts` at a time: each instance loads the full 325 MB model, so switching between the US and GB lexicons frees the old instance first. If creation still fails, the error names the folder and points to `adb logcat -s sherpa-onnx`.
 
@@ -181,7 +182,7 @@ Treat every item below as unverified until it has been checked on a device.
 - [ ] `settings.gradle.kts`: AGP `9.3.1` and Kotlin `2.4.20` with `android.builtInKotlin=false` / `android.newDsl=false`. The app module applies no `kotlin-android` plugin id, so check that the `.kt` sources get compiled at all.
 - [ ] Gradle wrapper `9.5.0`. `gradlew` and `gradle-wrapper.jar` are gitignored. The Flutter tool should regenerate them.
 - [ ] `androidx.media3:media3-exoplayer:1.8.0` and `media3-session:1.8.0`. Guava (`ListenableFuture`, `Futures`, `ImmutableList`) and `androidx.core` (`ContextCompat`) are used without being declared, so they must come in transitively.
-- [ ] Plugin native libraries resolve: `sherpa_onnx` 2.x (ONNX Runtime `.so` for arm64), `sqflite`, `path_provider` and `dynamic_color`.
+- [ ] Plugin native libraries resolve: `sherpa_onnx` 1.13.8 (ONNX Runtime `.so` for arm64), `sqflite`, `path_provider` and `dynamic_color`.
 
 **Media3 APIs used** (`PlaybackService.kt`, `PlayerChannel.kt`, `DartControlledPlayer.kt`, `PlayerEventForwarder.kt`, `PlayerHub.kt`)
 - [ ] `ExoPlayer.Builder.setAudioAttributes(attrs, handleAudioFocus = false)`, `setHandleAudioBecomingNoisy`, `setWakeMode(C.WAKE_MODE_LOCAL)`
@@ -204,7 +205,7 @@ Treat every item below as unverified until it has been checked on a device.
 - [ ] `TtsApplication.kt`: `FlutterEngineCache` plus `MainActivity.getCachedEngineId` / `shouldDestroyEngineWithHost`
 
 **Dart ↔ native contracts that only a device can exercise**
-- [ ] `sherpa_onnx` API in the isolate: `initBindings()`, `OfflineTtsKokoroModelConfig(model, voices, tokens, lexicon)`, `generate(text, sid)`, `free()`. Verified on Linux aarch64 with sherpa-onnx 2.0.4 and the real `kokoro-multi-lang-v1_0` (US → GB → US switching works; a truncated `model.onnx` gives the new diagnostic). Still to measure: the real-time factor on the phone with 2 threads.
+- [ ] `sherpa_onnx` API in the isolate: `initBindings()`, `OfflineTtsKokoroModelConfig(model, voices, tokens, lexicon, dataDir)`, `generate(text, sid)`, `free()`. Verified on Linux aarch64 with sherpa-onnx 1.13.8 and the real `kokoro-multi-lang-v1_0`: US → GB → US switching works, "In 2026, revenue grew 14% to $3.5M on Kubernetes." is spoken in full, and a truncated `model.onnx` gives the new diagnostic. Still to measure: the real-time factor on the phone with 2 threads.
 - [ ] Channel names and argument keys match on both sides: `tts/player`, `tts/player/events`, `tts/encoder`, `tts/haptics`, `tts/model_import`.
 - [ ] On-device PRD checks:
   - Brave keeps playing while the app speaks.

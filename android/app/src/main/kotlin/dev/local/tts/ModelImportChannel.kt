@@ -15,16 +15,17 @@ import java.util.concurrent.Executors
 
 /**
  * The `tts/model_import` channel. Lets the user pick the Kokoro folder with
- * the Storage Access Framework, then copies the requested files into
- * app-internal storage. Needs no storage permission on any Android version.
+ * the Storage Access Framework, then copies the requested files and folders
+ * (folders with everything inside them) into app-internal storage. Needs no
+ * storage permission on any Android version.
  *
  * A typed path such as `/storage/emulated/0/My github/kokoro-multi-lang-v1_0`
  * opens the picker already inside that folder, so one tap confirms it.
  * Reading the path directly would need the "All files access" permission.
  *
- * Files are copied into a staging folder first and moved into place only
+ * Everything is copied into a staging folder first and moved into place only
  * when every copy has finished, so a cancelled or failed import never leaves
- * a truncated model file behind.
+ * a truncated model file or a half-copied folder behind.
  */
 class ModelImportChannel(private val activity: Activity) : MethodChannel.MethodCallHandler {
     private val worker = Executors.newSingleThreadExecutor()
@@ -32,7 +33,14 @@ class ModelImportChannel(private val activity: Activity) : MethodChannel.MethodC
     private var channel: MethodChannel? = null
     private var pending: Pending? = null
 
-    private class Pending(val dest: File, val names: List<String>, val result: MethodChannel.Result)
+    private class Pending(
+        val dest: File,
+        val names: List<String>,
+        val folders: List<String>,
+        val result: MethodChannel.Result,
+    )
+
+    private class Child(val documentId: String, val name: String, val isFolder: Boolean)
 
     fun register(messenger: BinaryMessenger) {
         channel = MethodChannel(messenger, "tts/model_import").also { it.setMethodCallHandler(this) }
@@ -49,6 +57,7 @@ class ModelImportChannel(private val activity: Activity) : MethodChannel.MethodC
         pending = Pending(
             dest = File(call.argument<String>("dest")!!),
             names = call.argument<List<String>>("names")!!,
+            folders = call.argument<List<String>>("folders")!!,
             result = result,
         )
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -71,7 +80,7 @@ class ModelImportChannel(private val activity: Activity) : MethodChannel.MethodC
         }
         worker.execute {
             try {
-                val copied = copyFiles(tree, request.dest, request.names)
+                val copied = copy(tree, request.dest, request.names, request.folders)
                 main.post {
                     pending = null
                     request.result.success(copied)
@@ -103,42 +112,56 @@ class ModelImportChannel(private val activity: Activity) : MethodChannel.MethodC
         return DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, docId)
     }
 
-    /** Copies the files named [names] found directly in [tree] into [dest]. Returns the names copied. */
-    private fun copyFiles(tree: Uri, dest: File, names: List<String>): List<String> {
+    /**
+     * Copies the files named [names] and the folders named [folders] (with
+     * everything inside them) found directly in [tree] into [dest]. Returns
+     * the names copied.
+     */
+    private fun copy(tree: Uri, dest: File, names: List<String>, folders: List<String>): List<String> {
         val staging = File(dest.parentFile, dest.name + ".import")
         staging.deleteRecursively()
         staging.mkdirs()
         try {
-            val found = children(tree).filter { it.second in names }
-            for ((documentId, name) in found) {
-                val uri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
-                val input = activity.contentResolver.openInputStream(uri) ?: error("Could not open $name")
-                input.use { source -> File(staging, name).outputStream().use { source.copyTo(it, BUFFER_BYTES) } }
+            val found = children(tree, DocumentsContract.getTreeDocumentId(tree)).filter {
+                if (it.isFolder) it.name in folders else it.name in names
             }
+            for (child in found) copyChild(tree, child, staging)
             dest.mkdirs()
-            for ((_, name) in found) {
-                val target = File(dest, name)
-                target.delete()
-                if (!File(staging, name).renameTo(target)) error("Could not move $name into place")
+            for (child in found) {
+                val target = File(dest, child.name)
+                target.deleteRecursively()
+                if (!File(staging, child.name).renameTo(target)) error("Could not move ${child.name} into place")
             }
-            return found.map { it.second }
+            return found.map { it.name }
         } finally {
             staging.deleteRecursively()
         }
     }
 
-    /** (documentId, displayName) of every regular file directly inside [tree]. */
-    private fun children(tree: Uri): List<Pair<String, String>> {
-        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    private fun copyChild(tree: Uri, child: Child, into: File) {
+        val target = File(into, child.name)
+        if (child.isFolder) {
+            target.mkdirs()
+            for (grandchild in children(tree, child.documentId)) copyChild(tree, grandchild, target)
+            return
+        }
+        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, child.documentId)
+        val input = activity.contentResolver.openInputStream(uri) ?: error("Could not open ${child.name}")
+        input.use { source -> target.outputStream().use { source.copyTo(it, BUFFER_BYTES) } }
+    }
+
+    /** Every file and folder directly inside the document [parentId] of [tree]. */
+    private fun children(tree: Uri, parentId: String): List<Child> {
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
         )
-        val out = mutableListOf<Pair<String, String>>()
+        val out = mutableListOf<Child>()
         activity.contentResolver.query(uri, columns, null, null, null)?.use { c ->
             while (c.moveToNext()) {
-                if (c.getString(2) != DocumentsContract.Document.MIME_TYPE_DIR) out += c.getString(0) to c.getString(1)
+                out += Child(c.getString(0), c.getString(1), c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR)
             }
         }
         return out

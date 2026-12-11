@@ -66,7 +66,7 @@ class ModelSetupBanner extends StatelessWidget {
                       Text('•  $problem', style: const TextStyle(fontFamily: 'monospace')),
                     if (importing) ...[
                       const SizedBox(height: 8),
-                      const Text('Copying about 350 MB. This can take a minute.'),
+                      const Text('Copying about 385 MB. This can take a minute.'),
                     ],
                   ],
                 ),

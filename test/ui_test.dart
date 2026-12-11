@@ -262,4 +262,29 @@ void main() {
     await settle(tester);
     expect(services.controller.state.value.sentenceIndex, 2);
   });
+
+  appTest('markers: remove one after confirming', (tester) async {
+    final id = await services.items.create('# T\n\nFirst. Second. Third.');
+    await services.markers.add(id, 1);
+    final keep = await services.markers.add(id, 2);
+    await tester.pumpWidget(app(ReaderScreen(services: services, itemId: id)));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Markers'));
+    await settle(tester);
+
+    await tester.tap(find.byTooltip('Remove marker').first);
+    await settle(tester);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await settle(tester);
+    expect(await services.markers.forItem(id), hasLength(2));
+
+    await tester.tap(find.byTooltip('Remove marker').first);
+    await settle(tester);
+    expect(find.text('Remove marker at sentence 2?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await settle(tester);
+    expect(find.text('First.'), findsNothing);
+    expect(find.text('Second.'), findsOneWidget);
+    expect((await services.markers.forItem(id)).single.id, keep.id);
+  });
 }

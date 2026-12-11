@@ -67,4 +67,8 @@ class MarkerRepository {
   Future<void> updateNote(int markerId, String? note) => _database.db.update(
       Tables.markers, {'note': normalizeNote(note)},
       where: 'id = ?', whereArgs: [markerId]);
+
+  /// Removes the marker and its note.
+  Future<void> delete(int markerId) =>
+      _database.db.delete(Tables.markers, where: 'id = ?', whereArgs: [markerId]);
 }

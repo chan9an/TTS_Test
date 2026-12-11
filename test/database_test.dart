@@ -62,6 +62,8 @@ void main() {
     expect(list.last.note, 'first line second');
     await repo.updateNote(second.id, '   ');
     expect((await repo.forItem(id)).last.note, isNull);
+    await repo.delete(second.id);
+    expect((await repo.forItem(id)).map((m) => m.sentenceIndex), [0]);
   });
 
   test('settings default and update the Kokoro voice', () async {

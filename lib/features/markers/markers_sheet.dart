@@ -7,7 +7,7 @@ import '../player/playback_controller.dart';
 import 'note_dialog.dart';
 
 /// The current item's markers. Tap one to jump there. Tap the note icon to
-/// add or edit its one-line note.
+/// add or edit its one-line note, or the delete icon to remove the marker.
 Future<void> showMarkersSheet(
   BuildContext context, {
   required PlaybackController controller,
@@ -77,6 +77,24 @@ class _MarkersListState extends State<_MarkersList> {
     await _reload();
   }
 
+  Future<void> _delete(Marker marker) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove marker at sentence ${marker.sentenceIndex + 1}?'),
+        content: Text(marker.note == null ? 'This cannot be undone.' : 'Its note is removed too.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await widget.markers.delete(marker.id);
+    await widget.haptics.click();
+    await _reload();
+  }
+
   String _timestamp(BuildContext context, DateTime t) {
     final l = MaterialLocalizations.of(context);
     return '${l.formatShortDate(t)}, ${l.formatTimeOfDay(TimeOfDay.fromDateTime(t))}';
@@ -127,10 +145,20 @@ class _MarkersListState extends State<_MarkersList> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: IconButton(
-                  icon: Icon(m.note == null ? Icons.note_add_outlined : Icons.edit_note),
-                  tooltip: m.note == null ? 'Add note' : 'Edit note',
-                  onPressed: () => _editNote(m),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: Icon(m.note == null ? Icons.note_add_outlined : Icons.edit_note),
+                      tooltip: m.note == null ? 'Add note' : 'Edit note',
+                      onPressed: () => _editNote(m),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Remove marker',
+                      onPressed: () => _delete(m),
+                    ),
+                  ],
                 ),
                 onTap: () => _jump(m),
               );

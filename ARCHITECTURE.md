@@ -1,7 +1,7 @@
 # Architecture
 
 This describes what is in the repo today. The scope is `PRD.md` v1 and the rules are in `CLAUDE.md`.
-Dart status: `flutter analyze` is clean and `flutter test` passes (42 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
+Dart status: `flutter analyze` is clean and `flutter test` passes (43 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
 
 ## 1. System overview and data flow
 

@@ -46,11 +46,10 @@ class KokoroEngine {
   }
 
   Future<void> _start() async {
-    final missing = _files.missing();
-    if (missing.isNotEmpty) {
+    final problems = _files.problems();
+    if (problems.isNotEmpty) {
       _starting = null; // Let the next call check again after setup.
-      throw KokoroModelException(
-          'Missing in ${_files.directory}: ${missing.join(', ')}');
+      throw KokoroModelException('Voice model files in ${_files.directory}:\n${problems.join('\n')}');
     }
     final ready = Completer<SendPort>();
     _replies.listen((message) {
@@ -97,50 +96,65 @@ class _Request {
   final String pcmPath;
 }
 
-/// Isolate entry point. Holds one OfflineTts per lexicon, so switching
-/// between British and other voices doesn't reload on every request.
+/// Isolate entry point. Holds one OfflineTts at a time: each instance loads
+/// the full 325 MB model, so switching between the British and US lexicons
+/// frees the old instance before creating the new one.
 void _worker((SendPort, String) args) {
   final (replies, directory) = args;
   final files = KokoroModelFiles(directory);
   sherpa.initBindings();
-  final engines = <String, sherpa.OfflineTts>{};
+  String? loadedLexicon;
+  sherpa.OfflineTts? tts;
   final requests = ReceivePort();
   replies.send(requests.sendPort);
 
   requests.listen((message) {
     if (message is! _Request) {
-      for (final tts in engines.values) {
-        tts.free();
-      }
+      tts?.free();
       requests.close();
       return;
     }
     try {
-      final tts = engines.putIfAbsent(
-        message.lexicon,
-        () => sherpa.OfflineTts(sherpa.OfflineTtsConfig(
-          model: sherpa.OfflineTtsModelConfig(
-            kokoro: sherpa.OfflineTtsKokoroModelConfig(
-              model: files.model,
-              voices: files.voices,
-              tokens: files.tokens,
-              dataDir: files.espeakData,
-              lexicon: message.lexicon,
-            ),
-            numThreads: KokoroEngine.numThreads,
-          ),
-        )),
-      );
-      final audio = tts.generate(text: message.text, sid: message.sid);
+      if (tts == null || loadedLexicon != message.lexicon) {
+        tts?.free();
+        tts = null;
+        tts = _create(files, message.lexicon);
+        loadedLexicon = message.lexicon;
+      }
+      final audio = tts!.generate(text: message.text, sid: message.sid);
       if (audio.samples.isEmpty) {
         throw StateError('Kokoro produced no audio for "${message.text}"');
       }
       File(message.pcmPath).writeAsBytesSync(_toPcm16(audio.samples), flush: true);
       replies.send((message.id, audio.sampleRate));
     } catch (e) {
-      replies.send((message.id, '$e'));
+      replies.send((message.id, e is KokoroModelException ? e.message : '$e'));
     }
   });
+}
+
+/// sherpa-onnx reports why creation failed only to logcat, so the error names
+/// the files and what to try. The sizes were already checked by
+/// [KokoroModelFiles.problems].
+sherpa.OfflineTts _create(KokoroModelFiles files, String lexicon) {
+  final config = sherpa.OfflineTtsConfig(
+    model: sherpa.OfflineTtsModelConfig(
+      kokoro: sherpa.OfflineTtsKokoroModelConfig(
+        model: files.model,
+        voices: files.voices,
+        tokens: files.tokens,
+        lexicon: lexicon,
+      ),
+      numThreads: KokoroEngine.numThreads,
+    ),
+  );
+  try {
+    return sherpa.OfflineTts(config);
+  } catch (e) {
+    throw KokoroModelException('sherpa-onnx ${sherpa.getVersion()} could not load the voice model from '
+        '${files.directory} ($e). The files have the right sizes, so model.onnx is probably damaged: '
+        'import a freshly extracted kokoro-multi-lang-v1_0 folder. Details: adb logcat -s sherpa-onnx');
+  }
 }
 
 Uint8List _toPcm16(Float32List samples) {

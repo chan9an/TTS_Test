@@ -2,19 +2,21 @@ import 'package:flutter/services.dart';
 
 import 'kokoro_model_files.dart';
 
-/// Native bridge: the user picks a folder (for example
-/// `Download/kokoro-multi-lang-v1_0`) with the Storage Access Framework, and
-/// Kotlin copies the model entries it contains into [KokoroModelFiles.directory].
-/// No storage permission is needed.
+/// Native bridge: the user picks the `kokoro-multi-lang-v1_0` folder with the
+/// Storage Access Framework, and Kotlin copies the model files it contains
+/// into [KokoroModelFiles.directory]. No storage permission is needed.
 class KokoroModelImporter {
   const KokoroModelImporter();
 
   static const MethodChannel _channel = MethodChannel('tts/model_import');
 
-  /// Returns the entry names copied, or null if the user cancelled the picker.
-  Future<List<String>?> importFolder(KokoroModelFiles target) =>
+  /// Returns the file names copied, or null if the user cancelled the picker.
+  /// A [startPath] such as `/storage/emulated/0/My github/kokoro-multi-lang-v1_0`
+  /// opens the picker inside that folder.
+  Future<List<String>?> importFolder(KokoroModelFiles target, {String? startPath}) =>
       _channel.invokeListMethod<String>('importFolder', {
         'dest': target.directory,
-        'entries': KokoroModelFiles.entries,
+        'names': KokoroModelFiles.names,
+        'startPath': startPath,
       });
 }

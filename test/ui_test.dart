@@ -126,47 +126,72 @@ void main() {
   });
 
   final importTarget = '${Directory.systemTemp.path}/tts_ui_test_kokoro_$pid';
-  appTest('library: import Kokoro folder from the banner', (tester) async {
-    var pickedFolderHasModel = false;
+
+  /// Mocks the native picker. Writes sparse files of the right sizes when
+  /// [complete], otherwise copies a truncated model.onnx. Records each call's
+  /// start path.
+  List<String?> mockImport(WidgetTester tester, bool Function() complete) {
+    final startPaths = <String?>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('tts/model_import'),
         (call) async {
-      if (!pickedFolderHasModel) return <String>[];
       final args = call.arguments as Map<Object?, Object?>;
+      startPaths.add(args['startPath'] as String?);
       final dest = args['dest']! as String;
-      final entries = (args['entries']! as List<Object?>).cast<String>();
-      for (final entry in entries) {
-        entry == 'espeak-ng-data'
-            ? Directory('$dest/$entry').createSync(recursive: true)
-            : File('$dest/$entry').createSync(recursive: true);
+      final names = (args['names']! as List<Object?>).cast<String>();
+      for (final f in KokoroModelFiles.required) {
+        final size = f.name == 'model.onnx' && !complete() ? 1000 : f.minBytes;
+        (File('$dest/${f.name}')..createSync(recursive: true)).openSync(mode: FileMode.write)
+          ..truncateSync(size)
+          ..closeSync();
       }
-      return entries;
+      return names;
     });
-    try {
-      await tester.pumpWidget(app(LibraryScreen(services: services)));
-      await settle(tester);
-      expect(find.text('Voice model not installed'), findsOneWidget);
-
-      // The wrong folder: nothing copied, the banner stays.
-      await tester.tap(find.text('Import Kokoro folder'));
-      await settle(tester);
-      expect(find.textContaining('No Kokoro files in that folder'), findsOneWidget);
-      expect(find.text('Voice model not installed'), findsOneWidget);
-      expect(haptics.played, ['doublePulse']);
-      ScaffoldMessenger.of(tester.element(find.byType(LibraryScreen))).removeCurrentSnackBar();
-      await settle(tester);
-
-      pickedFolderHasModel = true;
-      await tester.tap(find.text('Import Kokoro folder'));
-      await settle(tester);
-      expect(find.text('Voice model installed'), findsOneWidget);
-      expect(find.text('Voice model not installed'), findsNothing);
-      expect(haptics.played, ['doublePulse', 'click']);
-    } finally {
-      tester.binding.defaultBinaryMessenger
-          .setMockMethodCallHandler(const MethodChannel('tts/model_import'), null);
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('tts/model_import'), null);
       final dir = Directory(importTarget);
       if (dir.existsSync()) dir.deleteSync(recursive: true);
-    }
+    });
+    return startPaths;
+  }
+
+  appTest('library: import flags a damaged model.onnx, then a good import clears the banner', (tester) async {
+    var complete = false;
+    mockImport(tester, () => complete);
+    await tester.pumpWidget(app(LibraryScreen(services: services)));
+    await settle(tester);
+    expect(find.text('Voice model not installed'), findsOneWidget);
+    expect(find.text('•  model.onnx: missing'), findsOneWidget);
+
+    await tester.tap(find.text('Import Kokoro folder'));
+    await settle(tester);
+    expect(find.textContaining('model.onnx: 1,000 bytes, expected at least 325,560,556'), findsOneWidget);
+    expect(find.textContaining('missing or damaged'), findsOneWidget);
+    expect(haptics.played, ['doublePulse']);
+    ScaffoldMessenger.of(tester.element(find.byType(LibraryScreen))).removeCurrentSnackBar();
+    await settle(tester);
+
+    complete = true;
+    await tester.tap(find.text('Import Kokoro folder'));
+    await settle(tester);
+    expect(find.text('Voice model installed'), findsOneWidget);
+    expect(find.text('Voice model not installed'), findsNothing);
+    expect(haptics.played, ['doublePulse', 'click']);
+  }, modelDirectory: importTarget);
+
+  appTest('library: a typed folder path opens the picker there', (tester) async {
+    final startPaths = mockImport(tester, () => true);
+    await tester.pumpWidget(app(LibraryScreen(services: services)));
+    await settle(tester);
+
+    await tester.tap(find.text('Enter folder path'));
+    await settle(tester);
+    await tester.enterText(
+        find.byKey(const Key('modelPathField')), '/storage/emulated/0/My github/kokoro-multi-lang-v1_0');
+    await tester.tap(find.text('Open'));
+    await settle(tester);
+
+    expect(startPaths, ['/storage/emulated/0/My github/kokoro-multi-lang-v1_0']);
+    expect(find.text('Voice model installed'), findsOneWidget);
   }, modelDirectory: importTarget);
 
   appTest('add item rejects text with nothing to read', (tester) async {

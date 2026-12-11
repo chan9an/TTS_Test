@@ -1,22 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Shown while Kokoro model files are missing. Lists what's missing and offers
-/// an in-app import from a folder the user picks (see SETUP_MODELS.md).
+/// Shown while Kokoro model files are missing or damaged. Lists each problem
+/// and offers an in-app import from a folder the user picks or names (see
+/// SETUP_MODELS.md).
 class ModelSetupBanner extends StatelessWidget {
   const ModelSetupBanner({
     super.key,
-    required this.missing,
+    required this.problems,
     required this.importing,
     required this.onImport,
+    required this.onImportFromPath,
     required this.onRecheck,
     required this.onDismiss,
   });
 
-  final List<String> missing;
+  /// One line per missing or damaged file.
+  final List<String> problems;
 
   /// True while files are being copied. Disables the buttons.
   final bool importing;
   final VoidCallback onImport;
+  final VoidCallback onImportFromPath;
   final VoidCallback onRecheck;
   final VoidCallback onDismiss;
 
@@ -55,11 +59,11 @@ class ModelSetupBanner extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Copy the kokoro-multi-lang-v1_0 folder into Download on this phone, '
-                        'then import it. Missing:'),
+                    const Text('Import the extracted kokoro-multi-lang-v1_0 folder from this phone. '
+                        'Pick it, or type where it is.'),
                     const SizedBox(height: 4),
-                    for (final file in missing)
-                      Text('•  $file', style: const TextStyle(fontFamily: 'monospace')),
+                    for (final problem in problems)
+                      Text('•  $problem', style: const TextStyle(fontFamily: 'monospace')),
                     if (importing) ...[
                       const SizedBox(height: 8),
                       const Text('Copying about 350 MB. This can take a minute.'),
@@ -77,6 +81,11 @@ class ModelSetupBanner extends StatelessWidget {
                 runSpacing: 8,
                 children: [
                   TextButton(onPressed: importing ? null : onRecheck, child: const Text('Check again')),
+                  OutlinedButton.icon(
+                    onPressed: importing ? null : onImportFromPath,
+                    icon: const Icon(Icons.edit_location_alt_outlined),
+                    label: const Text('Enter folder path'),
+                  ),
                   FilledButton.tonalIcon(
                     onPressed: importing ? null : onImport,
                     icon: importing

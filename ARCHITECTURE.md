@@ -1,7 +1,7 @@
 # Architecture
 
 This describes what is in the repo today. The scope is `PRD.md` v1 and the rules are in `CLAUDE.md`.
-Dart status: `flutter analyze` is clean and `flutter test` passes (36 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
+Dart status: `flutter analyze` is clean and `flutter test` passes (42 tests). The Kotlin side is built only in CI, and it hasn't been verified on a device (see the checklist at the end).
 
 ## 1. System overview and data flow
 
@@ -59,11 +59,24 @@ Dart status: `flutter analyze` is clean and `flutter test` passes (36 tests). Th
 **Process model.** `TtsApplication` creates one `FlutterEngine`, registers the player, encoder and haptics channels and caches the engine. `MainActivity` reuses that engine and never destroys it. It also registers `tts/model_import`, because the folder picker needs an activity. Dart therefore keeps running with the screen off and after the activity has closed.
 
 **Model files.** `KokoroModelFiles.locate()` runs at startup and picks a folder:
-- `<applicationSupport>/kokoro/` (internal, no permission) if it is complete;
-- otherwise the adb fallback `<externalFiles>/kokoro/` if *that* is complete;
+- `<applicationSupport>/kokoro/` (internal, no permission) if it is usable;
+- otherwise the adb fallback `<externalFiles>/kokoro/` if *that* is usable;
 - otherwise the internal folder, which is where an import lands.
 
-The banner's **Import Kokoro folder** button calls `KokoroModelImporter`, which uses the `tts/model_import` channel to reach `ModelImportChannel.kt`. That class lets the user pick a folder with `ACTION_OPEN_DOCUMENT_TREE` and copies the six model entries through `DocumentsContract` into `<dest>.import/`. Only when every copy has finished are the entries renamed into `<dest>/`. `KokoroEngine` checks `missing()` lazily on its first request, so it picks up the imported files without a restart.
+"Usable" means `KokoroModelFiles.problems()` is empty. That method checks the size of five files:
+- `model.onnx` must be at least 325,560,556 bytes;
+- `voices.bin` must be exactly 54 × 522,240 bytes;
+- `tokens.txt` and the two lexicons must not be truncated.
+
+These checks exist because sherpa-onnx reports a damaged `model.onnx` only as *"Failed to create offline tts"*, and a wrong-size `voices.bin` aborts the process natively. Both were reproduced against sherpa-onnx 2.0.4.
+
+sherpa-onnx 2.x removed espeak-ng, so `espeak-ng-data/` is neither copied nor configured. Pronunciation comes only from the lexicon passed to the engine.
+
+The banner has two import buttons, **Import Kokoro folder** and **Enter folder path**. Both call `KokoroModelImporter`, which uses the `tts/model_import` channel to reach `ModelImportChannel.kt`.
+- The class opens `ACTION_OPEN_DOCUMENT_TREE`. A typed path is mapped to `EXTRA_INITIAL_URI` (`primary:<rel>` or `<VOLUME-ID>:<rel>`), so the picker opens inside that folder. Reading the path directly would need All-files access.
+- It copies the five files through `DocumentsContract` into `<dest>.import/`. Only when every copy has finished are they renamed into `<dest>/`.
+
+`KokoroEngine` checks `problems()` lazily on its first request, so it picks up imported files without a restart. Its isolate holds **one** `OfflineTts` at a time: each instance loads the full 325 MB model, so switching between the US and GB lexicons frees the old instance first. If creation still fails, the error names the folder and points to `adb logcat -s sherpa-onnx`.
 
 **Composition root.** `lib/app_services.dart` builds every long-lived service once and passes it down through constructors.
 
@@ -116,7 +129,7 @@ test/markdown_compiler_test.dart, test/database_test.dart
 **Module 2: Kokoro, the look-ahead cache, playback and the media session**
 ```
 lib/core/audio/kokoro_engine.dart        isolate + sherpa_onnx OfflineTts
-lib/core/audio/kokoro_model_files.dart   internal <support>/kokoro/ with adb fallback, missing()
+lib/core/audio/kokoro_model_files.dart   internal <support>/kokoro/ with adb fallback, problems() size checks
 lib/core/audio/kokoro_voice_catalog.dart 54 voices, sid order = voices.bin
 lib/core/audio/audio_encoder.dart        tts/encoder channel
 lib/features/player/look_ahead_audio_cache.dart
@@ -140,14 +153,14 @@ lib/core/ui/motion.dart                  spring press scale (0.97)
 lib/core/ui/tabular.dart                 tabular figures for counters
 lib/core/haptics/haptic_service.dart     tts/haptics channel
 android/.../HapticChannel.kt
-lib/core/audio/kokoro_model_importer.dart tts/model_import channel (in-app SAF folder import)
+lib/core/audio/kokoro_model_importer.dart tts/model_import channel (SAF folder import, optional start path)
 android/.../ModelImportChannel.kt, MainActivity.kt (registers it, forwards onActivityResult)
 lib/features/library/  library_screen.dart  add_item_screen.dart  model_setup_banner.dart
 lib/features/reader/   reader_screen.dart  synced_reader.dart  heading_sheet.dart
 lib/features/player/   player_controls.dart
 lib/features/markers/  markers_sheet.dart  note_dialog.dart  save_marker_button.dart
 lib/features/settings/ settings_screen.dart  (voice picker; calls reloadVoice)
-test/ui_test.dart
+test/ui_test.dart, test/kokoro_model_files_test.dart
 ```
 
 **Dependencies between features.** These are deliberate, and `CLAUDE.md` permits them:
@@ -184,19 +197,19 @@ Treat every item below as unverified until it has been checked on a device.
 - [ ] `CallMonitor.kt`: `AudioManager.addOnModeChangedListener` (API 31) and the deprecated `PhoneStateListener` / `LISTEN_CALL_STATE` (no permission declared; fine below API 31)
 - [ ] `M4aEncoder.kt`: `MediaCodec` AAC encoder + `MediaMuxer` MPEG-4. Check that the `.m4a` files play back in ExoPlayer.
 - [ ] `ModelImportChannel.kt`:
-  - `ACTION_OPEN_DOCUMENT_TREE` via `startActivityForResult`
+  - `ACTION_OPEN_DOCUMENT_TREE` via `startActivityForResult`, with `EXTRA_INITIAL_URI` from `DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", …)`
   - `DocumentsContract.getTreeDocumentId` / `buildChildDocumentsUriUsingTree` / `buildDocumentUriUsingTree`
   - the staging folder followed by rename
   - `MainActivity`'s `configureFlutterEngine` / `cleanUpFlutterEngine` overrides with a cached engine
 - [ ] `TtsApplication.kt`: `FlutterEngineCache` plus `MainActivity.getCachedEngineId` / `shouldDestroyEngineWithHost`
 
 **Dart ↔ native contracts that only a device can exercise**
-- [ ] `sherpa_onnx` API in the isolate: `initBindings()`, `OfflineTtsKokoroModelConfig(model, voices, tokens, dataDir, lexicon)`, `generate(text, sid)`, `free()`. Also the Kokoro real-time factor on the target phone with 2 threads.
+- [ ] `sherpa_onnx` API in the isolate: `initBindings()`, `OfflineTtsKokoroModelConfig(model, voices, tokens, lexicon)`, `generate(text, sid)`, `free()`. Verified on Linux aarch64 with sherpa-onnx 2.0.4 and the real `kokoro-multi-lang-v1_0` (US → GB → US switching works; a truncated `model.onnx` gives the new diagnostic). Still to measure: the real-time factor on the phone with 2 threads.
 - [ ] Channel names and argument keys match on both sides: `tts/player`, `tts/player/events`, `tts/encoder`, `tts/haptics`, `tts/model_import`.
 - [ ] On-device PRD checks:
   - Brave keeps playing while the app speaks.
   - During a call playback pauses, and after the call it resumes one sentence back.
   - Notification "Save marker" works.
-  - Importing `Download/kokoro-multi-lang-v1_0` works on Android 11+.
+  - Importing works on Android 11+, both by picking the folder and by typing a path (for example `/storage/emulated/0/My github/kokoro-multi-lang-v1_0`).
   - Playback continues with the screen off.
   - The cursor survives killing the app.

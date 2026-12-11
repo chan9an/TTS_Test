@@ -22,7 +22,7 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   List<ItemSummary>? _items;
-  late List<String> _missingModels = widget.services.modelFiles.missing();
+  late List<String> _modelProblems = widget.services.modelFiles.problems();
   bool _bannerDismissed = false;
   bool _importingModels = false;
 
@@ -37,16 +37,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() => _items = items);
   }
 
-  void _recheckModels() => setState(() => _missingModels = widget.services.modelFiles.missing());
+  void _recheckModels() => setState(() => _modelProblems = widget.services.modelFiles.problems());
+
+  /// Asks for the folder's location, then opens the picker inside it.
+  Future<void> _importFromPath() async {
+    final path = await showDialog<String>(context: context, builder: (_) => const _FolderPathDialog());
+    if (path != null && mounted) await _importModels(startPath: path);
+  }
 
   /// Lets the user pick the Kokoro folder and copies it into app storage.
-  Future<void> _importModels() async {
+  Future<void> _importModels({String? startPath}) async {
     final services = widget.services;
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _importingModels = true);
     String? problem;
     try {
-      final copied = await services.modelImporter.importFolder(services.modelFiles);
+      final copied = await services.modelImporter.importFolder(services.modelFiles, startPath: startPath);
       if (copied == null) return; // Picker cancelled.
       if (copied.isEmpty) problem = 'No Kokoro files in that folder. Pick kokoro-multi-lang-v1_0 itself.';
     } on PlatformException catch (e) {
@@ -58,8 +64,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     }
     if (!mounted) return;
-    if (problem == null && _missingModels.isNotEmpty) {
-      problem = 'Still missing: ${_missingModels.join(', ')}';
+    if (problem == null && _modelProblems.isNotEmpty) {
+      problem = 'Some model files are missing or damaged. See the list.';
     }
     if (problem == null) {
       await services.haptics.click();
@@ -113,7 +119,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final items = _items;
-    final showBanner = _missingModels.isNotEmpty && !_bannerDismissed;
+    final showBanner = _modelProblems.isNotEmpty && !_bannerDismissed;
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     return Scaffold(
       appBar: AppBar(
@@ -147,9 +153,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 if (showBanner)
                   SliverToBoxAdapter(
                     child: ModelSetupBanner(
-                      missing: _missingModels,
+                      problems: _modelProblems,
                       importing: _importingModels,
                       onImport: _importModels,
+                      onImportFromPath: _importFromPath,
                       onRecheck: _recheckModels,
                       onDismiss: () => setState(() => _bannerDismissed = true),
                     ),
@@ -234,6 +241,55 @@ class _EmptyState extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Asks where the `kokoro-multi-lang-v1_0` folder is, as a path such as
+/// `/storage/emulated/0/My github/kokoro-multi-lang-v1_0`.
+class _FolderPathDialog extends StatefulWidget {
+  const _FolderPathDialog();
+
+  @override
+  State<_FolderPathDialog> createState() => _FolderPathDialogState();
+}
+
+class _FolderPathDialogState extends State<_FolderPathDialog> {
+  final _controller = TextEditingController(text: '/storage/emulated/0/');
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.pop(context, _controller.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Kokoro folder location'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const Key('modelPathField'),
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            style: const TextStyle(fontFamily: 'monospace'),
+            decoration: const InputDecoration(labelText: 'Folder path'),
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: 12),
+          const Text('The folder picker opens there. Tap "Use this folder" to confirm.'),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _submit, child: const Text('Open')),
+      ],
     );
   }
 }
